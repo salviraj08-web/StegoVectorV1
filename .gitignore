@@ -1,0 +1,37 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+env/
+venv/
+.venv/
+.pytest_cache/
+*.egg-info/
+
+# Frontend & Node
+node_modules/
+dist/
+dist-ssr/
+*.local
+
+# OS & Editor
+.DS_Store
+Thumbs.db
+.vscode/*
+!.vscode/settings.json
+*.bin
+
+# Temporary test outputs
+temp_test/
+
+# AI datasets, trained weights & generated reports
+data/raw/
+data/processed/
+data/runtime/
+artifacts/*.pt
+artifacts/*.onnx
+artifacts/*.joblib
+artifacts/*.pkl
+reports/*.bin
