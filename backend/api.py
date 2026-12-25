@@ -109,7 +109,9 @@ def download_stego_svg(file_id: str):
     file_path = entry["path"] if isinstance(entry, dict) else entry
     if not file_path or not os.path.exists(file_path):
         raise HTTPException(status_code=404, detail="Stego SVG file not found or expired.")
-    return FileResponse(file_path, filename="secure_art.svg", media_type="image/svg+xml")
+    is_svgz = file_path.lower().endswith(".svgz")
+    dl_name = "secure_art.svgz" if is_svgz else "secure_art.svg"
+    return FileResponse(file_path, filename=dl_name, media_type="image/svg+xml")
 
 
 @app.get("/api/download_decrypted/{file_id}")
@@ -163,28 +165,36 @@ def get_vector_categories():
     ]
 
 
+MAX_UPLOAD_BYTES = 50 * 1024 * 1024  # 50 MB
+
+
 @app.post("/api/encode")
 async def encode_file(
     file: UploadFile = File(...),
     key: str = Form(...),
     style: str = Form("auto"),
+    output_format: str = Form("svg"),
 ):
     try:
         cleanup_expired_files()
         content = await file.read()
         if not content:
             raise HTTPException(status_code=400, detail="Uploaded file is empty.")
+        if len(content) > MAX_UPLOAD_BYTES:
+            raise HTTPException(status_code=413, detail="Uploaded file exceeds 50 MB limit.")
 
         clean_key = key.strip() if key else ""
         if not clean_key:
             raise HTTPException(status_code=400, detail="Secret encryption key is required.")
 
         clean_style = style.strip() if style else "auto"
+        use_svgz = (output_format or "svg").strip().lower() == "svgz"
+        ext = ".svgz" if use_svgz else ".svg"
 
         file_id = str(uuid.uuid4())
         out_dir = os.path.join(tempfile.gettempdir(), "stegovector_output")
         os.makedirs(out_dir, exist_ok=True)
-        out_path = os.path.join(out_dir, f"{file_id}.svg")
+        out_path = os.path.join(out_dir, f"{file_id}{ext}")
 
         res = StegoService.encrypt_and_embed(
             content,
@@ -192,6 +202,7 @@ async def encode_file(
             out_path,
             style=clean_style,
             filename=file.filename or "",
+            compress_svgz=use_svgz,
         )
         ENCODED_STORAGE[file_id] = {"path": out_path, "created_at": time.time()}
 
@@ -201,6 +212,7 @@ async def encode_file(
             "original_size": len(content),
             "token_bytes": res["token_bytes"],
             "svg_size": res["svg_size"],
+            "output_format": "svgz" if use_svgz else "svg",
             "element_count": res["element_count"],
             "file_id": file_id,
             "download_url": f"/api/download_stego_svg/{file_id}",
@@ -276,7 +288,11 @@ async def decode_file(
 async def inspect_svg(file: UploadFile = File(...)):
     try:
         data = await file.read()
-        svg_text = data.decode("utf-8")
+        if data[:2] == b"\x1f\x8b":
+            import gzip
+            svg_text = gzip.decompress(data).decode("utf-8")
+        else:
+            svg_text = data.decode("utf-8")
         parsed = parse_svg(svg_text)
 
         elements = parsed.get("elements", [])

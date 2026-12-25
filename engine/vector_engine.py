@@ -25,6 +25,7 @@ Payload wire format (embedded in coord y-values):
 Python 3 standard library + pycryptodome only.
 """
 
+import gzip
 import hashlib
 import logging
 import math
@@ -733,7 +734,7 @@ _BPC_RE   = re.compile(r'data-bits-per-coord="(\d+)"')
 
 def decode_svg(filename: str) -> bytes:
     """
-    Recover embedded token bytes from SVG.
+    Recover embedded token bytes from SVG or gzipped SVGZ.
     Supports single/dual mode and element/path packing seamlessly.
     """
     bitspercoord = 8
@@ -742,7 +743,11 @@ def decode_svg(filename: str) -> bytes:
     packing = "element"
     values = []
 
-    with open(filename, "r", encoding="utf-8", buffering=2*1024*1024) as f:
+    with open(filename, "rb") as raw_f:
+        magic = raw_f.read(2)
+    opener = gzip.open if magic == b"\x1f\x8b" else open
+
+    with opener(filename, "rt", encoding="utf-8") as f:
         for line in f:
             if 'data-bits-per-coord="' in line:
                 try:
@@ -879,12 +884,21 @@ def encode_to_svg(token: bytes,
                   bitspercoord: int = 8,
                   style: str = "skyline",
                   mode: str = "single",
-                  packing: str = "element") -> None:
+                  packing: str = "element",
+                  compress_svgz: bool = False) -> None:
     """
-    End-to-end encode: embed `token` into a category-themed SVG and write it to disk.
+    End-to-end encode: embed `token` into a category-themed SVG (or gzipped .svgz) and write it to disk.
     """
     coords = generate_scenery(encryptionkey, token, bitspercoord, mode=mode)
-    write_svg(coords, filename, bitspercoord, style=style, mode=mode, packing=packing)
+    if compress_svgz or filename.lower().endswith(".svgz"):
+        tmp_svg = filename + ".tmp.svg"
+        write_svg(coords, tmp_svg, bitspercoord, style=style, mode=mode, packing=packing)
+        with open(tmp_svg, "rb") as f_in, gzip.open(filename, "wb", compresslevel=6) as f_out:
+            f_out.writelines(f_in)
+        import os
+        os.remove(tmp_svg)
+    else:
+        write_svg(coords, filename, bitspercoord, style=style, mode=mode, packing=packing)
 
 
 def decode_from_svg(filename: str) -> bytes:

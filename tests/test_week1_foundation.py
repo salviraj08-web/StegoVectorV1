@@ -159,3 +159,19 @@ class TestPolygonHygieneAndStyles:
         # Ensure engine.analyzer still parses polygon elements cleanly
         parsed = parse_svg(svg_text)
         assert len(parsed["elements"]) == len(token) + 4
+
+    def test_svgz_compression_and_lossless_roundtrip(self, tmp_path):
+        data = b"SVGZ Enterprise Compression Test! " * 200
+        key = "svgz_key_2026"
+        svg_path = str(tmp_path / "plain.svg")
+        svgz_path = str(tmp_path / "compressed.svgz")
+        token = encrypt_data(data, key, filename="demo.txt")
+
+        encode_to_svg(token, key, svg_path, style="skyline", compress_svgz=False)
+        encode_to_svg(token, key, svgz_path, style="skyline", compress_svgz=True)
+
+        assert os.path.getsize(svgz_path) < os.path.getsize(svg_path) * 0.4
+        recovered_tok = decode_from_svg(svgz_path)
+        meta = decrypt_data_with_meta(recovered_tok, key)
+        assert meta["data"] == data
+        assert meta["filename"] == "demo.txt"

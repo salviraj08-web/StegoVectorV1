@@ -1,34 +1,35 @@
 import React, { useState, useEffect, useRef } from 'react';
 
+const AUDIO_EXTS = new Set(['.mp3', '.wav', '.flac', '.ogg']);
+const VIDEO_EXTS = new Set(['.mp4', '.mkv', '.avi', '.webm']);
+
 export default function App() {
   const [activeTab, setActiveTab] = useState('embed');
 
-  // ─── Encoder State ───
+  // Encoder
   const [encFile, setEncFile] = useState(null);
   const [encKey, setEncKey] = useState('');
   const [encStyle, setEncStyle] = useState('auto');
+  const [encFormat, setEncFormat] = useState('svgz');
   const [encLoading, setEncLoading] = useState(false);
   const [encResult, setEncResult] = useState(null);
   const [aiTheme, setAiTheme] = useState(null);
   const [encDragOver, setEncDragOver] = useState(false);
 
-  // ─── Decoder State ───
+  // Decoder
   const [decFile, setDecFile] = useState(null);
   const [decKey, setDecKey] = useState('');
   const [decLoading, setDecLoading] = useState(false);
   const [decResult, setDecResult] = useState(null);
   const [decDragOver, setDecDragOver] = useState(false);
 
-  // ─── Analyzer State ───
+  // Analyzer
   const [inspectFile, setInspectFile] = useState(null);
   const [inspectLoading, setInspectLoading] = useState(false);
   const [inspectResult, setInspectResult] = useState(null);
   const [inspectDragOver, setInspectDragOver] = useState(false);
 
-  // ─── Categories & Styles ───
   const [categories, setCategories] = useState([]);
-
-  // ─── Status Toasts ───
   const [errorMsg, setErrorMsg] = useState('');
   const [successMsg, setSuccessMsg] = useState('');
   const [copiedKey, setCopiedKey] = useState(false);
@@ -37,79 +38,75 @@ export default function App() {
   const decInputRef = useRef(null);
   const inspectInputRef = useRef(null);
 
-  // Load available artistic vector categories
   useEffect(() => {
     fetch('/api/categories')
       .then((res) => (res.ok ? res.json() : []))
       .then((data) => {
         if (Array.isArray(data)) setCategories(data);
       })
-      .catch((err) => console.error('Failed to load categories', err));
+      .catch(() => {});
   }, []);
 
   const notify = (msg, isErr = false) => {
     if (isErr) {
       setErrorMsg(msg);
+      setSuccessMsg('');
       setTimeout(() => setErrorMsg(''), 5000);
     } else {
       setSuccessMsg(msg);
+      setErrorMsg('');
       setTimeout(() => setSuccessMsg(''), 4000);
     }
   };
 
-  // Generate random 24-character high-entropy cryptographic key
+  const formatSize = (bytes) => {
+    if (!bytes && bytes !== 0) return '0 B';
+    if (bytes < 1024) return `${bytes} B`;
+    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+    return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+  };
+
   const handleGenerateKey = () => {
-    const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789!@#$%^&*()_+';
-    let key = '';
+    const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789!@#$%^&*_+-';
     const randomVals = new Uint8Array(24);
     window.crypto.getRandomValues(randomVals);
+    let key = '';
     for (let i = 0; i < 24; i++) {
       key += chars.charAt(randomVals[i] % chars.length);
     }
     setEncKey(key);
-    notify('Generated 24-character cryptographic high-entropy key!');
+    notify('Generated 24-character high-entropy passphrase.');
   };
 
   const copyKeyToClipboard = () => {
     if (!encKey) return;
     navigator.clipboard.writeText(encKey);
     setCopiedKey(true);
-    setTimeout(() => setCopiedKey(false), 2000);
-    notify('Secret key copied to clipboard!');
+    setTimeout(() => setCopiedKey(false), 1800);
   };
 
-  // Process selected file for encoder
   const processEncFile = async (file) => {
     if (!file) return;
     setEncFile(file);
     setEncResult(null);
-
     try {
       const res = await fetch(`/api/theme?size=${file.size}`);
-      if (res.ok) {
-        const data = await res.json();
-        setAiTheme(data);
-      }
-    } catch (err) {
-      console.error('Failed to fetch theme recommendation', err);
+      if (res.ok) setAiTheme(await res.json());
+    } catch {
+      // Optional theme preview
     }
   };
 
-  const handleEncFileChange = (e) => {
-    const file = e.target.files?.[0];
-    processEncFile(file);
-  };
-
-  // Trigger Encryption & SVG Generation
   const handleEncode = async () => {
-    if (!encFile) return notify('Please select a target file to hide.', true);
-    if (!encKey.trim()) return notify('Secret encryption key is required. Please enter a key or click 🎲 Random Key.', true);
+    if (!encFile) return notify('Select a file to encrypt and embed.', true);
+    if (!encKey.trim()) return notify('Enter or generate a secret passphrase.', true);
     setEncLoading(true);
     setEncResult(null);
 
     const formData = new FormData();
     formData.append('file', encFile);
     formData.append('key', encKey.trim());
+    formData.append('output_format', encFormat);
     if (encStyle && encStyle !== 'auto') {
       formData.append('style', encStyle);
     }
@@ -117,10 +114,9 @@ export default function App() {
     try {
       const res = await fetch('/api/encode', { method: 'POST', body: formData });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.detail || 'Encryption & synthesis failed');
-
+      if (!res.ok) throw new Error(data.detail || 'Encryption and synthesis failed.');
       setEncResult(data);
-      notify('Vector stego-artwork synthesized successfully!');
+      notify(`Synthesized ${data.output_format?.toUpperCase() || 'SVG'} carrier (${formatSize(data.svg_size)}).`);
     } catch (err) {
       notify(err.message, true);
     } finally {
@@ -128,7 +124,6 @@ export default function App() {
     }
   };
 
-  // Download the generated SVG
   const downloadSvg = () => {
     if (!encResult) return;
     if (encResult.download_url) {
@@ -140,16 +135,15 @@ export default function App() {
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = 'secure_art.svg';
+      a.download = encResult.output_format === 'svgz' ? 'secure_art.svgz' : 'secure_art.svg';
       a.click();
       URL.revokeObjectURL(url);
     }
   };
 
-  // Trigger Decryption
   const handleDecode = async () => {
-    if (!decFile) return notify('Please select a Stego SVG file.', true);
-    if (!decKey.trim()) return notify('Please enter your secret decryption key.', true);
+    if (!decFile) return notify('Select an .svg or .svgz carrier file.', true);
+    if (!decKey.trim()) return notify('Enter the secret decryption passphrase.', true);
     setDecLoading(true);
     setDecResult(null);
 
@@ -160,10 +154,9 @@ export default function App() {
     try {
       const res = await fetch('/api/decode', { method: 'POST', body: formData });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.detail || 'Decryption & authentication failed');
-
+      if (!res.ok) throw new Error(data.detail || 'Decryption failed.');
       setDecResult(data);
-      notify(`Authentication SUCCESS! Recovered ${data.plaintext_bytes.toLocaleString()} bytes.`);
+      notify(`Verified & recovered ${data.filename} (${formatSize(data.plaintext_bytes)}).`);
     } catch (err) {
       notify(err.message, true);
     } finally {
@@ -171,7 +164,6 @@ export default function App() {
     }
   };
 
-  // Download decrypted file
   const downloadDecrypted = () => {
     if (!decResult) return;
     if (decResult.download_url) {
@@ -179,13 +171,10 @@ export default function App() {
       return;
     }
     if (!decResult.data_base64) return;
-    const byteCharacters = atob(decResult.data_base64);
-    const byteNumbers = new Array(byteCharacters.length);
-    for (let i = 0; i < byteCharacters.length; i++) {
-      byteNumbers[i] = byteCharacters.charCodeAt(i);
-    }
-    const byteArray = new Uint8Array(byteNumbers);
-    const blob = new Blob([byteArray]);
+    const bin = atob(decResult.data_base64);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    const blob = new Blob([bytes]);
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
@@ -194,7 +183,6 @@ export default function App() {
     URL.revokeObjectURL(url);
   };
 
-  // Process inspection file
   const processInspectFile = async (file) => {
     if (!file) return;
     setInspectFile(file);
@@ -207,9 +195,9 @@ export default function App() {
     try {
       const res = await fetch('/api/inspect', { method: 'POST', body: formData });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.detail || 'Inspection failed');
+      if (!res.ok) throw new Error(data.detail || 'Inspection failed.');
       setInspectResult(data);
-      notify('Vector entropy & modulus analysis complete!');
+      notify('Vector analysis complete.');
     } catch (err) {
       notify(err.message, true);
     } finally {
@@ -217,314 +205,206 @@ export default function App() {
     }
   };
 
-  const handleInspect = (e) => {
-    const file = e.target.files?.[0];
-    processInspectFile(file);
+  const buildPreviewDoc = (svgMarkup) => {
+    if (!svgMarkup) return '';
+    return `<!DOCTYPE html><html><body style="margin:0;background:#050507;display:flex;align-items:center;justify-content:center;height:100vh;overflow:hidden;">${svgMarkup.replace(
+      '<svg ',
+      '<svg style="max-width:100%;max-height:100%;width:auto;height:auto;" '
+    )}</body></html>`;
   };
 
-  // Format file size helper
-  const formatSize = (bytes) => {
-    if (!bytes && bytes !== 0) return '0 B';
-    if (bytes < 1024) return `${bytes} B`;
-    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-    return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
-  };
+  const isAudio = decResult && AUDIO_EXTS.has((decResult.extension || '').toLowerCase());
+  const isVideo = decResult && VIDEO_EXTS.has((decResult.extension || '').toLowerCase());
 
   return (
-    <div className="app-container">
-      {/* ══════════════════════════════════════════════════════════════════════ */}
-      {/* HEADER & TOP NAVBAR                                                  */}
-      {/* ══════════════════════════════════════════════════════════════════════ */}
-      <header className="app-header">
-        <div className="brand-wrapper">
-          <div className="brand-icon-box">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-              <rect x="3" y="11" width="18" height="11" rx="2" ry="2" />
+    <div className="app-shell">
+      <header className="topbar">
+        <div className="brand">
+          <div className="brand-mark" aria-hidden="true">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+              <rect x="3" y="11" width="18" height="11" rx="2" />
               <path d="M7 11V7a5 5 0 0 1 10 0v4" />
             </svg>
           </div>
           <div>
-            <div className="brand-title-row">
-              <h1 className="brand-title">StegoVECTOR</h1>
-              <span className="brand-badge">RESEARCH BENCH</span>
+            <div className="brand-row">
+              <span className="brand-name">StegoVECTOR</span>
+              <span className="version-pill">v2.0</span>
             </div>
-            <p className="brand-subtitle">Cryptographic Vector Steganography & Verification Workbench</p>
+            <div className="brand-sub">Cryptographic Vector Steganography Studio</div>
           </div>
         </div>
 
-        {/* Technical Specification Chips */}
-        <div className="security-tags">
-          <div className="tech-chip" title="Authenticated Symmetric Encryption (RFC 8439)">
-            <span className="chip-dot" />
-            <span>ChaCha20-Poly1305</span>
-          </div>
-          <div className="tech-chip chip-teal" title="Message Authentication Code (FIPS 198)">
-            <span className="chip-dot" />
-            <span>HMAC-SHA256</span>
-          </div>
-          <div className="tech-chip chip-emerald" title="Discrete Vector Modulo Carrier">
-            <span className="chip-dot" />
-            <span>Modulo-Y Stego</span>
-          </div>
+        <div className="status-pills">
+          <span className="spec-pill"><span className="dot" />ChaCha20-Poly1305 AEAD</span>
+          <span className="spec-pill"><span className="dot dot-indigo" />scrypt KDF</span>
+          <span className="spec-pill"><span className="dot dot-cyan" />SVG / SVGZ</span>
         </div>
       </header>
 
-      {/* Notifications */}
-      {errorMsg && (
-        <div className="status-msg status-error" style={{ marginBottom: '1.5rem' }}>
-          <span>⚠️</span> <span>{errorMsg}</span>
-        </div>
-      )}
-      {successMsg && (
-        <div className="status-msg status-success" style={{ marginBottom: '1.5rem' }}>
-          <span>✅</span> <span>{successMsg}</span>
-        </div>
-      )}
+      {errorMsg && <div className="banner banner-error">{errorMsg}</div>}
+      {successMsg && <div className="banner banner-success">{successMsg}</div>}
 
-      {/* ══════════════════════════════════════════════════════════════════════ */}
-      {/* NAVIGATION TABS (SEGMENTED CONTROL)                                  */}
-      {/* ══════════════════════════════════════════════════════════════════════ */}
-      <div className="tabs-nav-container">
-        <nav className="segmented-nav">
-          <button
-            className={`tab-btn ${activeTab === 'embed' ? 'active' : ''}`}
-            onClick={() => setActiveTab('embed')}
-          >
-            <span className="tab-icon">🔐</span>
-            <span>STEGO-ENCODER</span>
-          </button>
-          <button
-            className={`tab-btn ${activeTab === 'extract' ? 'active' : ''}`}
-            onClick={() => setActiveTab('extract')}
-          >
-            <span className="tab-icon">🔓</span>
-            <span>STEGO-DECODER</span>
-          </button>
-          <button
-            className={`tab-btn ${activeTab === 'inspect' ? 'active' : ''}`}
-            onClick={() => setActiveTab('inspect')}
-          >
-            <span className="tab-icon">📊</span>
-            <span>VECTOR ANALYZER</span>
-          </button>
-        </nav>
-      </div>
+      <nav className="nav-tabs" aria-label="Workspace Sections">
+        <button className={`nav-tab ${activeTab === 'embed' ? 'active' : ''}`} onClick={() => setActiveTab('embed')}>
+          Encoder
+        </button>
+        <button className={`nav-tab ${activeTab === 'extract' ? 'active' : ''}`} onClick={() => setActiveTab('extract')}>
+          Decoder
+        </button>
+        <button className={`nav-tab ${activeTab === 'inspect' ? 'active' : ''}`} onClick={() => setActiveTab('inspect')}>
+          Vector Analyzer
+        </button>
+      </nav>
 
-      {/* ══════════════════════════════════════════════════════════════════════ */}
-      {/* TAB 1: ENCODER                                                        */}
-      {/* ══════════════════════════════════════════════════════════════════════ */}
+      {/* TAB 1: ENCODER */}
       {activeTab === 'embed' && (
-        <div className="studio-grid">
-          {/* Controls Column */}
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
-            <div className="glass-card">
-              <div className="card-header-row">
-                <h2 className="card-title">
-                  <span>1. Select Target Secret File</span>
-                </h2>
-                {encFile && (
-                  <span className="tech-chip chip-cyan" style={{ fontSize: '0.68rem', padding: '0.2rem 0.6rem' }}>
-                    {formatSize(encFile.size)}
-                  </span>
+        <div className="workspace-grid">
+          <div className="stack">
+            <div className="card">
+              <div className="card-head">
+                <h2 className="card-title">1. Payload Source</h2>
+                {encFile && <span className="ext-badge">{formatSize(encFile.size)}</span>}
+              </div>
+              <p className="card-desc">Any binary file up to 50 MB (PDF, Office, MP3, MP4, Archives, Code).</p>
+
+              <div
+                className={`dropzone ${encDragOver ? 'drag-over' : ''} ${encFile ? 'has-file' : ''}`}
+                onDragOver={(e) => { e.preventDefault(); setEncDragOver(true); }}
+                onDragLeave={() => setEncDragOver(false)}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  setEncDragOver(false);
+                  processEncFile(e.dataTransfer.files?.[0]);
+                }}
+                onClick={() => encInputRef.current?.click()}
+              >
+                <input
+                  ref={encInputRef}
+                  type="file"
+                  style={{ display: 'none' }}
+                  onChange={(e) => processEncFile(e.target.files?.[0])}
+                />
+                {encFile ? (
+                  <div className="file-row" onClick={(e) => e.stopPropagation()}>
+                    <div className="file-meta">
+                      <span className="ext-badge">{encFile.name.split('.').pop()?.toUpperCase() || 'FILE'}</span>
+                      <div>
+                        <div className="file-name" title={encFile.name}>{encFile.name}</div>
+                        <div className="file-size">{formatSize(encFile.size)}</div>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      className="btn-icon"
+                      title="Remove file"
+                      onClick={() => { setEncFile(null); setAiTheme(null); setEncResult(null); }}
+                    >
+                      ✕
+                    </button>
+                  </div>
+                ) : (
+                  <>
+                    <div className="dropzone-main"><strong>Click to browse</strong> or drag and drop a file</div>
+                    <div className="dropzone-hint">Encrypted with ChaCha20-Poly1305 before vector embedding</div>
+                  </>
                 )}
               </div>
-              <p className="card-desc">Conceal any arbitrary binary payload (PDF, Office Doc, Images, Code, Archives) into synthetic vector math.</p>
 
-              {/* Interactive Drag & Drop Zone */}
-              <div className="dropzone-container">
-                <div
-                  className={`dropzone ${encDragOver ? 'drag-over' : ''} ${encFile ? 'has-file' : ''}`}
-                  onDragOver={(e) => {
-                    e.preventDefault();
-                    setEncDragOver(true);
-                  }}
-                  onDragLeave={() => setEncDragOver(false)}
-                  onDrop={(e) => {
-                    e.preventDefault();
-                    setEncDragOver(false);
-                    const file = e.dataTransfer.files?.[0];
-                    processEncFile(file);
-                  }}
-                  onClick={() => encInputRef.current?.click()}
-                >
-                  <input
-                    ref={encInputRef}
-                    type="file"
-                    style={{ display: 'none' }}
-                    onChange={handleEncFileChange}
-                  />
-
-                  {encFile ? (
-                    <div className="selected-file-card" onClick={(e) => e.stopPropagation()}>
-                      <div className="file-info-col">
-                        <span className="file-ext-badge">
-                          {encFile.name.split('.').pop()?.toUpperCase() || 'FILE'}
-                        </span>
-                        <div>
-                          <div className="file-name-text" title={encFile.name}>{encFile.name}</div>
-                          <div className="file-size-text">{formatSize(encFile.size)}</div>
-                        </div>
-                      </div>
-                      <button
-                        type="button"
-                        className="btn-remove-file"
-                        title="Remove file"
-                        onClick={() => {
-                          setEncFile(null);
-                          setAiTheme(null);
-                          setEncResult(null);
-                        }}
-                      >
-                        ✕
-                      </button>
-                    </div>
-                  ) : (
-                    <>
-                      <div className="dropzone-icon-pulse">
-                        <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                          <circle cx="12" cy="12" r="3" />
-                          <path d="M12 2v3m0 14v3M2 12h3m14 0h3" />
-                          <circle cx="12" cy="12" r="8" strokeDasharray="3 3" />
-                        </svg>
-                      </div>
-                      <div className="dropzone-text-row">
-                        <span className="btn-browse-pill">Browse File</span>
-                        <span className="dropzone-or-text">or drag and drop payload here</span>
-                      </div>
-                      <span className="dropzone-hint">
-                        Supports any file up to 50MB • Encrypted via ChaCha20-Poly1305 before vector embedding
-                      </span>
-                    </>
-                  )}
-                </div>
-              </div>
-
-              {/* AI Theme Bifurcation Card */}
               {aiTheme && (
-                <div className="ai-theme-card">
-                  <div className="ai-theme-header">
-                    <span style={{ fontSize: '0.78rem', fontWeight: 700, color: '#e0e7ff', display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
-                      <span>🧠</span> AI THEME BIFURCATION
-                    </span>
-                    <span className="ai-theme-badge" style={{ borderColor: aiTheme.badge_color, color: aiTheme.badge_color }}>
-                      {aiTheme.tier}
-                    </span>
+                <div className="ai-note">
+                  <div className="ai-note-head">
+                    <span>Adaptive Style Recommendation</span>
+                    <span>{aiTheme.tier}</span>
                   </div>
-                  <div className="ai-theme-title">{aiTheme.name}</div>
-                  <p className="ai-theme-desc">{aiTheme.description}</p>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '0.4rem' }}>
-                    <span className="code-font" style={{ fontSize: '0.74rem', color: '#c7d2fe' }}>
-                      Target Vector Density: ~{aiTheme.elements_needed.toLocaleString()} points
-                    </span>
-                    <span className="code-font" style={{ fontSize: '0.74rem', color: '#34d399' }}>
-                      Capacity Optimal
-                    </span>
+                  <div style={{ fontSize: '0.84rem', fontWeight: 600 }}>{aiTheme.name}</div>
+                  <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
+                    Estimated coordinates: ~{aiTheme.elements_needed.toLocaleString()} points
                   </div>
                 </div>
               )}
 
-              {/* Real-Time Pre-analysis Metrics (Payload Capacity & Modulus Estimator) */}
               {encFile && (
-                <div className="metrics-grid-container">
-                  <div className="metric-card">
-                    <div className="metric-header">
-                      <span className="metric-title">Payload Size</span>
-                      <span style={{ fontSize: '0.7rem', color: '#22d3ee' }}>RAW</span>
-                    </div>
-                    <div className="metric-value-row">
-                      <span className="metric-val-main">{formatSize(encFile.size)}</span>
-                    </div>
-                    <div className="progress-bar-bg">
-                      <div className="progress-bar-fill fill-cyan" style={{ width: '100%' }} />
-                    </div>
+                <div className="metrics-row">
+                  <div className="metric">
+                    <div className="metric-lbl">Raw Size</div>
+                    <div className="metric-val">{formatSize(encFile.size)}</div>
                   </div>
-
-                  <div className="metric-card">
-                    <div className="metric-header">
-                      <span className="metric-title">Auth Token + Poly</span>
-                      <span style={{ fontSize: '0.7rem', color: '#a78bfa' }}>+48 B TAG</span>
-                    </div>
-                    <div className="metric-value-row">
-                      <span className="metric-val-main">{formatSize(encFile.size + 48)}</span>
-                    </div>
-                    <div className="progress-bar-bg">
-                      <div className="progress-bar-fill fill-purple" style={{ width: '100%' }} />
-                    </div>
+                  <div className="metric">
+                    <div className="metric-lbl">AEAD Overhead</div>
+                    <div className="metric-val">+{formatSize(48)}</div>
                   </div>
-
-                  <div className="metric-card">
-                    <div className="metric-header">
-                      <span className="metric-title">Modulus Density</span>
-                      <span style={{ fontSize: '0.7rem', color: '#34d399' }}>8-BIT / PT</span>
-                    </div>
-                    <div className="metric-value-row">
-                      <span className="metric-val-main">{Math.ceil((encFile.size + 48)).toLocaleString()}</span>
-                      <span className="metric-val-unit">pts</span>
-                    </div>
-                    <div className="matrix-mini-grid">
-                      {Array.from({ length: 8 }).map((_, i) => (
-                        <div key={i} className="matrix-cell active" />
-                      ))}
-                    </div>
+                  <div className="metric">
+                    <div className="metric-lbl">Density</div>
+                    <div className="metric-val">8 bit/pt</div>
                   </div>
                 </div>
               )}
             </div>
 
-            {/* Step 2: Encryption Key & Synth Trigger */}
-            <div className="glass-card">
-              <div className="card-header-row">
-                <h2 className="card-title">2. Cryptographic Key & Synthesis</h2>
-                <button type="button" className="btn btn-outline btn-small" onClick={handleGenerateKey}>
-                  🎲 Random Key
+            <div className="card">
+              <div className="card-head">
+                <h2 className="card-title">2. Encryption &amp; Carrier Options</h2>
+                <button type="button" className="btn btn-secondary btn-sm" onClick={handleGenerateKey}>
+                  Generate Key
                 </button>
               </div>
-              <p className="card-desc">Derives the ChaCha20 cipher key, HMAC authentication tag, and procedural PRNG seed.</p>
+              <p className="card-desc">Derives a per-file scrypt key and authenticates original filename metadata.</p>
 
-              <div className="input-group">
-                <div className="input-label-row">
-                  <label className="input-label">Secret Passphrase / Key</label>
+              <div className="field">
+                <div className="field-head">
+                  <label className="field-label">Secret Passphrase</label>
                   {encKey && (
-                    <span style={{ fontSize: '0.72rem', color: encKey.length >= 16 ? '#34d399' : '#f59e0b', fontFamily: 'var(--font-mono)' }}>
-                      {encKey.length >= 16 ? '● High Entropy' : '● Moderate'}
+                    <span className="code-mono" style={{ fontSize: '0.7rem', color: encKey.length >= 16 ? 'var(--accent-emerald)' : 'var(--accent-amber)' }}>
+                      {encKey.length >= 16 ? 'High Entropy' : 'Moderate'}
                     </span>
                   )}
                 </div>
-                <div className="text-input-wrapper">
+                <div className="input-wrap">
                   <input
                     type="text"
-                    className="text-input"
-                    placeholder="Enter secret passphrase (or generate random key)"
+                    className="input input-mono"
+                    placeholder="Enter secret passphrase"
                     value={encKey}
                     onChange={(e) => setEncKey(e.target.value)}
                   />
                   {encKey && (
-                    <button
-                      type="button"
-                      className="input-action-btn"
-                      onClick={copyKeyToClipboard}
-                    >
-                      {copiedKey ? '✓ Copied' : 'Copy'}
+                    <button type="button" className="input-inline-btn" onClick={copyKeyToClipboard}>
+                      {copiedKey ? 'Copied' : 'Copy'}
                     </button>
                   )}
                 </div>
               </div>
 
-              {/* Optional Vector Generator Style Selection */}
-              {categories.length > 0 && (
-                <div className="input-group" style={{ marginTop: '0.25rem' }}>
-                  <label className="input-label">Artistic Vector Synthesizer Style</label>
-                  <select
-                    className="text-input"
-                    value={encStyle}
-                    onChange={(e) => setEncStyle(e.target.value)}
-                    style={{ cursor: 'pointer' }}
+              <div className="field">
+                <label className="field-label" style={{ marginBottom: '0.35rem' }}>Carrier Format</label>
+                <div className="format-toggle">
+                  <button
+                    type="button"
+                    className={`format-opt ${encFormat === 'svgz' ? 'active' : ''}`}
+                    onClick={() => setEncFormat('svgz')}
                   >
-                    <option value="auto">✨ Auto (AI-Adaptive based on payload size)</option>
+                    <span className="format-opt-title">.SVGZ (Recommended)</span>
+                    <span className="format-opt-sub">Gzip compressed • 75–85% smaller</span>
+                  </button>
+                  <button
+                    type="button"
+                    className={`format-opt ${encFormat === 'svg' ? 'active' : ''}`}
+                    onClick={() => setEncFormat('svg')}
+                  >
+                    <span className="format-opt-title">.SVG (Plain XML)</span>
+                    <span className="format-opt-sub">Human-readable vector source</span>
+                  </button>
+                </div>
+              </div>
+
+              {categories.length > 0 && (
+                <div className="field">
+                  <label className="field-label" style={{ marginBottom: '0.35rem' }}>Vector Style</label>
+                  <select className="select" value={encStyle} onChange={(e) => setEncStyle(e.target.value)}>
+                    <option value="auto">Auto (Recommended for payload size)</option>
                     {categories.map((cat) => (
-                      <option key={cat.id} value={cat.id}>
-                        {cat.icon} {cat.name} ({cat.tier})
-                      </option>
+                      <option key={cat.id} value={cat.id}>{cat.name} ({cat.tier})</option>
                     ))}
                   </select>
                 </div>
@@ -532,481 +412,279 @@ export default function App() {
 
               <button
                 className="btn btn-primary"
-                style={{ width: '100%', marginTop: '0.5rem' }}
+                style={{ width: '100%' }}
                 onClick={handleEncode}
                 disabled={encLoading || !encFile || !encKey.trim()}
               >
-                {encLoading ? (
-                  <>
-                    <span style={{ display: 'inline-block', animation: 'spin 1s linear infinite' }}>⏳</span>
-                    <span>Synthesizing Cryptographic Vector Art...</span>
-                  </>
-                ) : (
-                  <>
-                    <span>✨</span>
-                    <span>ENCRYPT & SYNTHESIZE SVG</span>
-                  </>
-                )}
+                {encLoading ? 'Encrypting & Synthesizing...' : `Encrypt & Generate ${encFormat.toUpperCase()}`}
               </button>
             </div>
           </div>
 
-          {/* Results Column */}
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
-            <div className="glass-card" style={{ height: '100%' }}>
-              <div className="card-header-row">
-                <h2 className="card-title">Synthesized Stego-Artwork</h2>
-                {encResult && (
-                  <span className="tech-chip chip-emerald" style={{ fontSize: '0.7rem' }}>
-                    100% Embedded & Authenticated
-                  </span>
-                )}
-              </div>
-
-              {encResult ? (
-                <>
-                  <div className="stats-row">
-                    <div className="stat-box">
-                      <span className="stat-label">Ciphertext Token</span>
-                      <span className="stat-val" style={{ color: '#ddd6fe' }}>
-                        {formatSize(encResult.token_bytes)}
-                      </span>
-                    </div>
-                    <div className="stat-box">
-                      <span className="stat-label">Carrier SVG Size</span>
-                      <span className="stat-val" style={{ color: '#a5f3fc' }}>
-                        {formatSize(encResult.svg_size)}
-                      </span>
-                    </div>
-                    <div className="stat-box">
-                      <span className="stat-label">Rendered Nodes</span>
-                      <span className="stat-val" style={{ color: '#fbcfe8' }}>
-                        {encResult.element_count.toLocaleString()}
-                      </span>
-                    </div>
-                  </div>
-
-                  {encResult.is_truncated_preview && (
-                    <div style={{ fontSize: '0.75rem', color: '#c4b5fd', textAlign: 'center', background: 'rgba(139, 92, 246, 0.1)', padding: '0.45rem', borderRadius: '8px' }}>
-                      ⚡ High-density vector artwork optimized for browser preview. Full production SVG ({formatSize(encResult.svg_size)}) packaged for download.
-                    </div>
-                  )}
-
-                  {/* SVG Canvas Previewer */}
-                  <div
-                    className="svg-preview-box"
-                    dangerouslySetInnerHTML={{ __html: encResult.preview_svg || encResult.svg_content }}
-                  />
-
-                  <div style={{ display: 'flex', gap: '0.75rem' }}>
-                    <button className="btn btn-primary" onClick={downloadSvg} style={{ flex: 1 }}>
-                      <span>⬇️</span> Download secure_art.svg
-                    </button>
-                  </div>
-                </>
-              ) : (
-                <div style={{ textAlign: 'center', padding: '4rem 1.5rem', color: '#64748b', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: '0.75rem', flex: 1 }}>
-                  <div style={{ width: '64px', height: '64px', borderRadius: '20px', background: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.08)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '1.8rem', opacity: 0.7 }}>
-                    🎨
-                  </div>
-                  <div style={{ fontSize: '0.95rem', fontWeight: 600, color: '#cbd5e1' }}>Artwork Canvas Ready</div>
-                  <p style={{ fontSize: '0.82rem', color: '#64748b', maxWidth: '320px' }}>
-                    Upload your secret file and click synthesize. The generated cryptographic SVG artwork will render here.
-                  </p>
-                </div>
-              )}
+          <div className="card">
+            <div className="card-head">
+              <h2 className="card-title">Synthesized Carrier</h2>
+              {encResult && <span className="badge-ok">AEAD Authenticated</span>}
             </div>
+            <p className="card-desc">Sandboxed vector artwork preview and carrier telemetry.</p>
+
+            {encResult ? (
+              <>
+                <div className="metrics-row" style={{ marginTop: 0 }}>
+                  <div className="metric">
+                    <div className="metric-lbl">Ciphertext</div>
+                    <div className="metric-val">{formatSize(encResult.token_bytes)}</div>
+                  </div>
+                  <div className="metric">
+                    <div className="metric-lbl">Carrier ({encResult.output_format?.toUpperCase() || 'SVG'})</div>
+                    <div className="metric-val">{formatSize(encResult.svg_size)}</div>
+                  </div>
+                  <div className="metric">
+                    <div className="metric-lbl">Nodes</div>
+                    <div className="metric-val">{encResult.element_count.toLocaleString()}</div>
+                  </div>
+                </div>
+
+                <iframe
+                  title="StegoVECTOR Sandboxed SVG Preview"
+                  className="preview-frame"
+                  sandbox=""
+                  srcDoc={buildPreviewDoc(encResult.preview_svg || encResult.svg_content)}
+                />
+
+                {encResult.is_truncated_preview && (
+                  <div style={{ fontSize: '0.74rem', color: 'var(--text-muted)', marginBottom: '0.75rem' }}>
+                    Preview sampled for responsiveness. Full {formatSize(encResult.svg_size)} carrier ready for download.
+                  </div>
+                )}
+
+                <button className="btn btn-primary" style={{ width: '100%' }} onClick={downloadSvg}>
+                  Download {encResult.output_format === 'svgz' ? 'secure_art.svgz' : 'secure_art.svg'}
+                </button>
+              </>
+            ) : (
+              <div className="empty-state">
+                <div className="empty-state-title">No Carrier Generated</div>
+                <div style={{ fontSize: '0.78rem' }}>Upload a payload and click Encrypt to render the vector carrier.</div>
+              </div>
+            )}
           </div>
         </div>
       )}
 
-      {/* ══════════════════════════════════════════════════════════════════════ */}
-      {/* TAB 2: DECODER                                                        */}
-      {/* ══════════════════════════════════════════════════════════════════════ */}
+      {/* TAB 2: DECODER */}
       {activeTab === 'extract' && (
-        <div className="studio-grid">
-          {/* Decoder Inputs */}
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
-            <div className="glass-card">
-              <div className="card-header-row">
-                <h2 className="card-title">1. Upload Stego SVG Artwork</h2>
-                {decFile && (
-                  <span className="tech-chip chip-cyan" style={{ fontSize: '0.68rem', padding: '0.2rem 0.6rem' }}>
-                    {formatSize(decFile.size)}
-                  </span>
-                )}
+        <div className="workspace-grid">
+          <div className="stack">
+            <div className="card">
+              <div className="card-head">
+                <h2 className="card-title">1. Stego Carrier (.svg / .svgz)</h2>
+                {decFile && <span className="ext-badge">{formatSize(decFile.size)}</span>}
               </div>
-              <p className="card-desc">Select or drop the vector SVG containing concealed cryptographic payload data.</p>
+              <p className="card-desc">Upload any StegoVECTOR carrier file to extract and verify its payload.</p>
 
-              {/* Drag and Drop Zone for Decoder */}
-              <div className="dropzone-container">
-                <div
-                  className={`dropzone ${decDragOver ? 'drag-over' : ''} ${decFile ? 'has-file' : ''}`}
-                  onDragOver={(e) => {
-                    e.preventDefault();
-                    setDecDragOver(true);
+              <div
+                className={`dropzone ${decDragOver ? 'drag-over' : ''} ${decFile ? 'has-file' : ''}`}
+                onDragOver={(e) => { e.preventDefault(); setDecDragOver(true); }}
+                onDragLeave={() => setDecDragOver(false)}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  setDecDragOver(false);
+                  const f = e.dataTransfer.files?.[0];
+                  if (f) { setDecFile(f); setDecResult(null); }
+                }}
+                onClick={() => decInputRef.current?.click()}
+              >
+                <input
+                  ref={decInputRef}
+                  type="file"
+                  accept=".svg,.svgz"
+                  style={{ display: 'none' }}
+                  onChange={(e) => {
+                    if (e.target.files?.[0]) { setDecFile(e.target.files[0]); setDecResult(null); }
                   }}
-                  onDragLeave={() => setDecDragOver(false)}
-                  onDrop={(e) => {
-                    e.preventDefault();
-                    setDecDragOver(false);
-                    const file = e.dataTransfer.files?.[0];
-                    if (file) {
-                      setDecFile(file);
-                      setDecResult(null);
-                    }
-                  }}
-                  onClick={() => decInputRef.current?.click()}
-                >
-                  <input
-                    ref={decInputRef}
-                    type="file"
-                    accept=".svg"
-                    style={{ display: 'none' }}
-                    onChange={(e) => {
-                      if (e.target.files?.[0]) {
-                        setDecFile(e.target.files[0]);
-                        setDecResult(null);
-                      }
-                    }}
-                  />
-
-                  {decFile ? (
-                    <div className="selected-file-card" onClick={(e) => e.stopPropagation()}>
-                      <div className="file-info-col">
-                        <span className="file-ext-badge" style={{ background: 'rgba(6, 182, 212, 0.25)', borderColor: 'rgba(6, 182, 212, 0.45)', color: '#67e8f9' }}>
-                          SVG
-                        </span>
-                        <div>
-                          <div className="file-name-text" title={decFile.name}>{decFile.name}</div>
-                          <div className="file-size-text">{formatSize(decFile.size)}</div>
-                        </div>
+                />
+                {decFile ? (
+                  <div className="file-row" onClick={(e) => e.stopPropagation()}>
+                    <div className="file-meta">
+                      <span className="ext-badge">{decFile.name.toLowerCase().endsWith('.svgz') ? 'SVGZ' : 'SVG'}</span>
+                      <div>
+                        <div className="file-name" title={decFile.name}>{decFile.name}</div>
+                        <div className="file-size">{formatSize(decFile.size)}</div>
                       </div>
-                      <button
-                        type="button"
-                        className="btn-remove-file"
-                        title="Remove file"
-                        onClick={() => {
-                          setDecFile(null);
-                          setDecResult(null);
-                        }}
-                      >
-                        ✕
-                      </button>
                     </div>
-                  ) : (
-                    <>
-                      <div className="dropzone-icon-pulse">
-                        <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                          <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
-                          <polyline points="7 10 12 15 17 10" />
-                          <line x1="12" y1="15" x2="12" y2="3" />
-                        </svg>
-                      </div>
-                      <div className="dropzone-text-row">
-                        <span className="btn-browse-pill" style={{ background: 'linear-gradient(135deg, #06b6d4, #3b82f6)' }}>
-                          Browse SVG
-                        </span>
-                        <span className="dropzone-or-text">or drag and drop Stego SVG here</span>
-                      </div>
-                      <span className="dropzone-hint">
-                        Accepts standard StegoVECTOR synthesized .svg files up to 50MB
-                      </span>
-                    </>
-                  )}
-                </div>
+                    <button type="button" className="btn-icon" onClick={() => { setDecFile(null); setDecResult(null); }}>✕</button>
+                  </div>
+                ) : (
+                  <>
+                    <div className="dropzone-main"><strong>Click to browse</strong> or drag and drop .svg / .svgz</div>
+                    <div className="dropzone-hint">Supports both v2 AEAD and legacy v1 carriers</div>
+                  </>
+                )}
               </div>
             </div>
 
-            <div className="glass-card">
-              <h2 className="card-title">2. Enter Secret Decryption Key</h2>
-              <p className="card-desc">Must match the exact master passphrase or random key used during encryption.</p>
+            <div className="card">
+              <h2 className="card-title">2. Decryption Passphrase</h2>
+              <p className="card-desc">Must match the passphrase used during encoding.</p>
 
-              <div className="input-group">
+              <div className="field">
                 <input
                   type="text"
-                  className="text-input"
-                  placeholder="Enter secret passphrase (e.g., MasterKey2026!)"
+                  className="input code-mono"
+                  placeholder="Enter secret passphrase"
                   value={decKey}
                   onChange={(e) => setDecKey(e.target.value)}
                 />
               </div>
 
               <button
-                className="btn btn-accent"
-                style={{ width: '100%', marginTop: '0.5rem' }}
+                className="btn btn-primary"
+                style={{ width: '100%' }}
                 onClick={handleDecode}
                 disabled={decLoading || !decFile || !decKey.trim()}
               >
-                {decLoading ? (
-                  <>
-                    <span style={{ display: 'inline-block', animation: 'spin 1s linear infinite' }}>⏳</span>
-                    <span>Extracting & Verifying HMAC...</span>
-                  </>
-                ) : (
-                  <>
-                    <span>🔓</span>
-                    <span>AUTHENTICATE & DECRYPT</span>
-                  </>
-                )}
+                {decLoading ? 'Verifying & Decrypting...' : 'Authenticate & Decrypt'}
               </button>
             </div>
           </div>
 
-          {/* Decoder Status / Output */}
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
-            <div className="glass-card" style={{ height: '100%' }}>
-              <div className="card-header-row">
-                <h2 className="card-title">Decryption & Verification Status</h2>
-                {decResult && (
-                  <span className="tech-chip chip-emerald" style={{ fontSize: '0.7rem' }}>
-                    Authenticity Verified
-                  </span>
-                )}
-              </div>
-
-              {decResult ? (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '1.2rem', justifyContent: 'center', flex: 1 }}>
-                  <div className="sub-panel" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem' }}>
-                      <span style={{ fontSize: '1.2rem' }}>🛡️</span>
-                      <div>
-                        <div style={{ fontSize: '0.76rem', color: '#94a3b8', textTransform: 'uppercase', letterSpacing: '0.04em' }}>Cryptographic Integrity</div>
-                        <div style={{ fontSize: '0.9rem', fontWeight: 700, color: '#10b981' }}>HMAC-SHA256 Validated</div>
-                      </div>
-                    </div>
-                    <span className="tech-chip chip-emerald">MATCH</span>
-                  </div>
-
-                  <div className="sub-panel" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem' }}>
-                      <span style={{ fontSize: '1.2rem' }}>📄</span>
-                      <div>
-                        <div style={{ fontSize: '0.76rem', color: '#94a3b8', textTransform: 'uppercase', letterSpacing: '0.04em' }}>Detected Payload Format</div>
-                        <div style={{ fontSize: '0.9rem', fontWeight: 700, color: '#c4b5fd' }}>
-                          {decResult.extension.toUpperCase()} ({decResult.format_description})
-                        </div>
-                      </div>
-                    </div>
-                    <span className="file-ext-badge">{decResult.extension.replace('.', '').toUpperCase()}</span>
-                  </div>
-
-                  <div className="sub-panel" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem' }}>
-                      <span style={{ fontSize: '1.2rem' }}>💾</span>
-                      <div>
-                        <div style={{ fontSize: '0.76rem', color: '#94a3b8', textTransform: 'uppercase', letterSpacing: '0.04em' }}>Recovered Plaintext Size</div>
-                        <div style={{ fontSize: '0.9rem', fontWeight: 700, color: '#f472b6', fontFamily: 'var(--font-mono)' }}>
-                          {decResult.plaintext_bytes.toLocaleString()} bytes ({formatSize(decResult.plaintext_bytes)})
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-
-                  <button
-                    className="btn btn-primary"
-                    onClick={downloadDecrypted}
-                    style={{ width: '100%', marginTop: '0.5rem' }}
-                  >
-                    <span>⬇️</span> Download {decResult.filename}
-                  </button>
-                </div>
-              ) : (
-                <div style={{ textAlign: 'center', padding: '4rem 1.5rem', color: '#64748b', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: '0.75rem', flex: 1 }}>
-                  <div style={{ width: '64px', height: '64px', borderRadius: '20px', background: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.08)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '1.8rem', opacity: 0.7 }}>
-                    🛡️
-                  </div>
-                  <div style={{ fontSize: '0.95rem', fontWeight: 600, color: '#cbd5e1' }}>Decryption Engine Idle</div>
-                  <p style={{ fontSize: '0.82rem', color: '#64748b', maxWidth: '320px' }}>
-                    Upload a steganographic vector SVG and enter the secret key to extract and verify the hidden payload.
-                  </p>
-                </div>
-              )}
+          <div className="card">
+            <div className="card-head">
+              <h2 className="card-title">Verification &amp; Recovery</h2>
+              {decResult && <span className="badge-ok">INTEGRITY VERIFIED</span>}
             </div>
+            <p className="card-desc">Cryptographic authentication status and recovered binary output.</p>
+
+            {decResult ? (
+              <>
+                <div className="kv-list">
+                  <div className="kv-item">
+                    <div>
+                      <div className="kv-label">Cipher Suite</div>
+                      <div className="kv-val code-mono">{decResult.crypto_version || 'chacha20-poly1305'}</div>
+                    </div>
+                    <span className="badge-ok">MATCH</span>
+                  </div>
+                  <div className="kv-item">
+                    <div>
+                      <div className="kv-label">Recovered Filename</div>
+                      <div className="kv-val">{decResult.filename}</div>
+                    </div>
+                    <span className="ext-badge">{(decResult.extension || '.bin').replace('.', '').toUpperCase()}</span>
+                  </div>
+                  <div className="kv-item">
+                    <div>
+                      <div className="kv-label">Format &amp; Size</div>
+                      <div className="kv-val">{decResult.format_description} • {formatSize(decResult.plaintext_bytes)}</div>
+                    </div>
+                  </div>
+                </div>
+
+                {(isAudio || isVideo) && decResult.download_url && (
+                  <div className="media-box">
+                    <div className="kv-label">In-Browser Media Verification</div>
+                    {isAudio && <audio controls src={decResult.download_url} />}
+                    {isVideo && <video controls src={decResult.download_url} style={{ maxHeight: '220px' }} />}
+                  </div>
+                )}
+
+                <button className="btn btn-primary" style={{ width: '100%' }} onClick={downloadDecrypted}>
+                  Download {decResult.filename}
+                </button>
+              </>
+            ) : (
+              <div className="empty-state">
+                <div className="empty-state-title">Decryption Engine Idle</div>
+                <div style={{ fontSize: '0.78rem' }}>Upload a carrier and enter your passphrase to verify and extract.</div>
+              </div>
+            )}
           </div>
         </div>
       )}
 
-      {/* ══════════════════════════════════════════════════════════════════════ */}
-      {/* TAB 3: VECTOR ANALYZER                                                */}
-      {/* ══════════════════════════════════════════════════════════════════════ */}
+      {/* TAB 3: VECTOR ANALYZER */}
       {activeTab === 'inspect' && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
-          <div className="glass-card">
-            <div className="card-header-row">
-              <h2 className="card-title">
-                <span>Deep SVG Steganographic Inspector</span>
-              </h2>
-              {inspectResult && (
-                <span className={`tech-chip ${inspectResult.entropy_ratio > 85 ? 'chip-emerald' : 'chip-purple'}`}>
-                  Entropy: {inspectResult.entropy_ratio}%
-                </span>
-              )}
-            </div>
-            <p className="card-desc">
-              Execute statistical analysis across vector path coordinates, Shannon entropy randomness gauge, and mathematical coordinate modulo capacity.
-            </p>
+        <div className="card">
+          <div className="card-head">
+            <h2 className="card-title">Vector Steganographic Inspector</h2>
+            {inspectResult && <span className="badge-ok">Entropy {inspectResult.entropy_ratio}%</span>}
+          </div>
+          <p className="card-desc">Inspect coordinate modulus density, Shannon entropy, and steganographic capacity of any .svg or .svgz file.</p>
 
-            {/* Drag & Drop Zone for Inspector */}
-            <div className="dropzone-container">
-              <div
-                className={`dropzone ${inspectDragOver ? 'drag-over' : ''} ${inspectFile ? 'has-file' : ''}`}
-                onDragOver={(e) => {
-                  e.preventDefault();
-                  setInspectDragOver(true);
-                }}
-                onDragLeave={() => setInspectDragOver(false)}
-                onDrop={(e) => {
-                  e.preventDefault();
-                  setInspectDragOver(false);
-                  const file = e.dataTransfer.files?.[0];
-                  processInspectFile(file);
-                }}
-                onClick={() => inspectInputRef.current?.click()}
-              >
-                <input
-                  ref={inspectInputRef}
-                  type="file"
-                  accept=".svg"
-                  style={{ display: 'none' }}
-                  onChange={handleInspect}
-                />
-
-                {inspectFile ? (
-                  <div className="selected-file-card" onClick={(e) => e.stopPropagation()}>
-                    <div className="file-info-col">
-                      <span className="file-ext-badge" style={{ background: 'rgba(139, 92, 246, 0.25)', borderColor: 'rgba(139, 92, 246, 0.45)', color: '#c4b5fd' }}>
-                        SVG
-                      </span>
-                      <div>
-                        <div className="file-name-text" title={inspectFile.name}>{inspectFile.name}</div>
-                        <div className="file-size-text">{formatSize(inspectFile.size)}</div>
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      className="btn-remove-file"
-                      title="Clear file"
-                      onClick={() => {
-                        setInspectFile(null);
-                        setInspectResult(null);
-                      }}
-                    >
-                      ✕
-                    </button>
-                  </div>
-                ) : (
-                  <>
-                    <div className="dropzone-icon-pulse">
-                      {/* Microscope / Quantum Spectrum Vector Icon */}
-                      <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                        <path d="M6 18h8" />
-                        <path d="M3 22h18" />
-                        <path d="M14 22a7 7 0 1 0 0-14h-1" />
-                        <path d="M9 14h2" />
-                        <path d="M9 12a2 2 0 0 1-2-2V6h6v4a2 2 0 0 1-2 2Z" />
-                        <path d="M12 6V3a1 1 0 0 0-1-1H9a1 1 0 0 0-1 1v3" />
-                      </svg>
-                    </div>
-                    <div className="dropzone-text-row">
-                      <span className="btn-browse-pill">
-                        {inspectLoading ? 'Analyzing...' : 'Browse SVG'}
-                      </span>
-                      <span className="dropzone-or-text">
-                        {inspectLoading ? 'Evaluating mathematical vectors...' : 'or drag and drop any SVG to inspect'}
-                      </span>
-                    </div>
-                    <span className="dropzone-hint">
-                      {inspectLoading
-                        ? 'Calculating Shannon entropy & coordinate point density...'
-                        : 'Instant client-server statistical evaluation • Auto-scans coordinate points & Shannon entropy'}
-                    </span>
-                  </>
-                )}
-              </div>
-            </div>
-
-            {/* Analysis Metrics Grid */}
-            {inspectResult && (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem', marginTop: '0.75rem' }}>
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '1rem' }}>
-                  {/* Gauge 1: Shannon Entropy */}
-                  <div className="metric-card">
-                    <div className="metric-header">
-                      <span className="metric-title">Shannon Entropy Gauge</span>
-                      <span style={{ fontSize: '0.7rem', color: inspectResult.entropy_ratio > 85 ? '#34d399' : '#f87171' }}>
-                        {inspectResult.entropy_ratio}% DENSITY
-                      </span>
-                    </div>
-                    <div className="metric-value-row">
-                      <span className="metric-val-main" style={{ color: inspectResult.entropy_ratio > 85 ? '#a7f3d0' : '#fca5a5' }}>
-                        {inspectResult.shannon_entropy}
-                      </span>
-                      <span className="metric-val-unit">/ {inspectResult.max_entropy} bits</span>
-                    </div>
-                    <div className="progress-bar-bg">
-                      <div
-                        className={`progress-bar-fill ${inspectResult.entropy_ratio > 85 ? 'fill-emerald' : 'fill-purple'}`}
-                        style={{ width: `${Math.min(100, inspectResult.entropy_ratio)}%` }}
-                      />
-                    </div>
-                    <span style={{ fontSize: '0.74rem', color: inspectResult.entropy_ratio > 85 ? '#34d399' : '#fca5a5', fontWeight: 600 }}>
-                      {inspectResult.entropy_ratio > 85
-                        ? '● Cryptographically Uniform & Random'
-                        : '● Structured / Low Entropy Distribution'}
-                    </span>
-                  </div>
-
-                  {/* Gauge 2: Coordinate Modulus Matrix */}
-                  <div className="metric-card">
-                    <div className="metric-header">
-                      <span className="metric-title">Coordinate Modulus Matrix</span>
-                      <span style={{ fontSize: '0.7rem', color: '#c4b5fd' }}>
-                        {inspectResult.bits_per_coord} BITS/COORD
-                      </span>
-                    </div>
-                    <div className="metric-value-row">
-                      <span className="metric-val-main" style={{ color: '#ddd6fe' }}>
-                        2^{inspectResult.bits_per_coord}
-                      </span>
-                      <span className="metric-val-unit">Modulus Base ({1 << inspectResult.bits_per_coord})</span>
-                    </div>
-                    <div className="matrix-mini-grid">
-                      {Array.from({ length: 8 }).map((_, i) => (
-                        <div
-                          key={i}
-                          className={`matrix-cell ${i < inspectResult.bits_per_coord ? 'active-purple' : ''}`}
-                        />
-                      ))}
-                    </div>
-                    <span style={{ fontSize: '0.74rem', color: '#94a3b8' }}>
-                      Carrier Modulo: Y % {1 << inspectResult.bits_per_coord} = Byte Data
-                    </span>
-                  </div>
-
-                  {/* Gauge 3: Total Stego Capacity */}
-                  <div className="metric-card">
-                    <div className="metric-header">
-                      <span className="metric-title">Total Stego Capacity</span>
-                      <span style={{ fontSize: '0.7rem', color: '#67e8f9' }}>MAX PAYLOAD</span>
-                    </div>
-                    <div className="metric-value-row">
-                      <span className="metric-val-main" style={{ color: '#a5f3fc' }}>
-                        {formatSize(inspectResult.capacity_bytes)}
-                      </span>
-                      <span className="metric-val-unit">({inspectResult.capacity_bits.toLocaleString()} bits)</span>
-                    </div>
-                    <div className="progress-bar-bg">
-                      <div className="progress-bar-fill fill-cyan" style={{ width: '100%' }} />
-                    </div>
-                    <span style={{ fontSize: '0.74rem', color: '#94a3b8' }}>
-                      Extracted across {inspectResult.element_count.toLocaleString()} geometric nodes
-                    </span>
+          <div
+            className={`dropzone ${inspectDragOver ? 'drag-over' : ''} ${inspectFile ? 'has-file' : ''}`}
+            onDragOver={(e) => { e.preventDefault(); setInspectDragOver(true); }}
+            onDragLeave={() => setInspectDragOver(false)}
+            onDrop={(e) => {
+              e.preventDefault();
+              setInspectDragOver(false);
+              processInspectFile(e.dataTransfer.files?.[0]);
+            }}
+            onClick={() => inspectInputRef.current?.click()}
+          >
+            <input
+              ref={inspectInputRef}
+              type="file"
+              accept=".svg,.svgz"
+              style={{ display: 'none' }}
+              onChange={(e) => processInspectFile(e.target.files?.[0])}
+            />
+            {inspectFile ? (
+              <div className="file-row" onClick={(e) => e.stopPropagation()}>
+                <div className="file-meta">
+                  <span className="ext-badge">{inspectFile.name.toLowerCase().endsWith('.svgz') ? 'SVGZ' : 'SVG'}</span>
+                  <div>
+                    <div className="file-name">{inspectFile.name}</div>
+                    <div className="file-size">{formatSize(inspectFile.size)}</div>
                   </div>
                 </div>
+                <button type="button" className="btn-icon" onClick={() => { setInspectFile(null); setInspectResult(null); }}>✕</button>
               </div>
+            ) : (
+              <>
+                <div className="dropzone-main"><strong>{inspectLoading ? 'Analyzing...' : 'Click to browse'}</strong> or drop an .svg / .svgz file</div>
+                <div className="dropzone-hint">Computes Shannon entropy across integer coordinate residues</div>
+              </>
             )}
           </div>
+
+          {inspectResult && (
+            <div className="metrics-row">
+              <div className="metric">
+                <div className="metric-lbl">Shannon Entropy</div>
+                <div className="metric-val">{inspectResult.shannon_entropy} / {inspectResult.max_entropy} bits</div>
+                <div className="bar-bg">
+                  <div className="bar-fill" style={{ width: `${Math.min(100, inspectResult.entropy_ratio)}%` }} />
+                </div>
+                <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', marginTop: '0.35rem' }}>
+                  {inspectResult.entropy_ratio > 85 ? 'Uniform / Encrypted distribution' : 'Structured / Low entropy'}
+                </div>
+              </div>
+
+              <div className="metric">
+                <div className="metric-lbl">Coordinate Modulus</div>
+                <div className="metric-val">2^{inspectResult.bits_per_coord} ({1 << inspectResult.bits_per_coord})</div>
+                <div className="bar-bg">
+                  <div className="bar-fill bar-fill-indigo" style={{ width: `${(inspectResult.bits_per_coord / 8) * 100}%` }} />
+                </div>
+                <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', marginTop: '0.35rem' }}>
+                  {inspectResult.bits_per_coord} bits per coordinate
+                </div>
+              </div>
+
+              <div className="metric">
+                <div className="metric-lbl">Total Stego Capacity</div>
+                <div className="metric-val">{formatSize(inspectResult.capacity_bytes)}</div>
+                <div className="bar-bg">
+                  <div className="bar-fill" style={{ width: '100%' }} />
+                </div>
+                <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', marginTop: '0.35rem' }}>
+                  {inspectResult.element_count.toLocaleString()} geometric nodes
+                </div>
+              </div>
+            </div>
+          )}
         </div>
       )}
     </div>

@@ -128,10 +128,11 @@ class StegoService:
         output_svg_path: str,
         style: str = "skyline",
         filename: str = "",
+        compress_svgz: bool = False,
         ai_generator: Optional[object] = None
     ) -> dict:
         """
-        Encrypts payload with ChaCha20-Poly1305 AEAD (v2), embeds into SVG vectors,
+        Encrypts payload with ChaCha20-Poly1305 AEAD (v2), embeds into SVG/SVGZ vectors,
         and saves the synthesized vector artwork in the chosen category style.
         """
         token = encrypt_data(data, key, filename=filename)
@@ -151,12 +152,34 @@ class StegoService:
         if ai_generator is not None:
             pass
         else:
-            encode_to_svg(token, key, output_svg_path, style=style, mode=mode, packing=packing)
+            encode_to_svg(
+                token,
+                key,
+                output_svg_path,
+                style=style,
+                mode=mode,
+                packing=packing,
+                compress_svgz=compress_svgz,
+            )
 
         svg_size = os.path.getsize(output_svg_path)
         is_large = svg_size > 50_000
 
-        if is_large:
+        if compress_svgz:
+            import gzip
+            with gzip.open(output_svg_path, "rt", encoding="utf-8") as gz_f:
+                raw_svg = gz_f.read()
+            if len(raw_svg) > 50_000:
+                tmp_prev = output_svg_path + ".prev.svg"
+                with open(tmp_prev, "w", encoding="utf-8") as pf:
+                    pf.write(raw_svg)
+                preview_svg = make_svg_preview(tmp_prev, max_shapes=150)
+                os.remove(tmp_prev)
+                is_large = True
+            else:
+                preview_svg = raw_svg
+            svg_content = None
+        elif is_large:
             preview_svg = make_svg_preview(output_svg_path, max_shapes=150)
             svg_content = None  # Full SVG streamed via /api/download_stego_svg/{file_id}
         else:
